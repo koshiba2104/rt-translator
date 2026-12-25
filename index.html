@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>リアルタイム翻訳(試作)</title>
+<style>
+:root{--fs:19px;--ink:#111827;--sub:#4B5563;--faint:#6B7280;--line:#E5E7EB;--panel:#F3F4F6;--green:#0F766E}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font-family:-apple-system,"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;color:var(--ink);background:#fff;-webkit-text-size-adjust:100%;overscroll-behavior:none}
+button,input,textarea{font-family:inherit;color:inherit}
+button{cursor:pointer}
+#app{height:100dvh;display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);flex-shrink:0}
+.dot{width:10px;height:10px;border-radius:50%;background:#9CA3AF;flex-shrink:0}
+.dot.on{background:#15803D}.dot.warn{background:#B45309}.dot.err{background:#B91C1C}
+#status{font-size:14px;font-weight:700}
+#clock{font-size:14px;color:var(--sub);font-variant-numeric:tabular-nums}
+#modeLabel{font-size:13px;color:var(--sub);margin-left:auto}
+#legend{font-size:12px;color:var(--sub);display:none}
+#legend b{color:var(--green)}
+#top{flex:1 1 0;min-height:0;display:flex;flex-direction:column}
+#bottom{flex-shrink:0;display:flex;flex-direction:column;background:#fff}
+#notice{display:none;padding:8px 16px;font-size:13px;background:#FEF3C7;color:#78350F;border-bottom:1px solid #FCD34D}
+#notice.err{background:#FEE2E2;color:#7F1D1D;border-color:#FCA5A5}
+
+/* 字幕(会議モード) */
+#feed{flex:1 1 0;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:8px 16px 12px;-webkit-overflow-scrolling:touch}
+#feed>:first-child{margin-top:auto}
+.utt{display:flex;flex-direction:column;gap:2px}
+.who{align-self:flex-start;display:flex;align-items:center;gap:8px;min-height:28px;padding:0 6px 0 0;border:0;background:none;font-size:14px;font-weight:700}
+.sw{width:12px;height:12px;border-radius:3px;flex-shrink:0}
+.body{padding-left:20px;border:0;background:none;text-align:left;display:flex;flex-direction:column;gap:2px;width:100%}
+.main{margin:0;font-size:var(--fs);line-height:1.5;font-weight:500}
+.orig{margin:0;font-size:13px;line-height:1.45;color:var(--sub)}
+.tent{color:var(--faint)}
+.pinmark{font-size:11px;font-weight:700;color:var(--sub);margin-left:6px}
+.self{display:flex;align-items:center;gap:8px;padding:2px 0 2px 20px;border:0;background:none;text-align:left;font-size:13px;color:var(--faint);width:100%}
+.self span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.self.open{flex-direction:column;align-items:flex-start;gap:2px}
+.self.open span:last-child{white-space:normal}
+body.noorig .orig{display:none}
+.empty{margin:auto;padding:24px;text-align:center;color:var(--sub);font-size:14px;line-height:1.8}
+
+/* 一対一モード */
+#duo{flex:1 1 0;min-height:0;display:none;grid-template-rows:repeat(2,minmax(0,1fr))}
+.col{min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:10px;padding:10px 16px 12px}
+.col>:first-child{margin-top:auto}
+.col.en{background:var(--panel)}
+.col h3{margin:0;font-size:12px;font-weight:700;color:var(--sub);letter-spacing:.04em}
+.col p{margin:0;font-size:calc(var(--fs) - 2px);line-height:1.5;color:#374151}
+.col p.tr{color:var(--green)}
+.col p.last{font-size:calc(var(--fs) + 2px);font-weight:500}
+.col p.tent{color:var(--faint)}
+body.one #feed{display:none}
+body.one #duo{display:grid}
+body.one #legend{display:inline}
+
+/* ピン留め */
+#pinbar{display:flex;align-items:center;gap:10px;min-height:52px;padding:6px 16px;border:0;border-bottom:1px solid #D1D5DB;background:var(--panel);text-align:left;width:100%;flex-shrink:0}
+#pinbar .t{flex:1;min-width:0;font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#pinbar .n{font-size:13px;color:var(--sub);flex-shrink:0}
+#pinpanel{display:none;flex-direction:column;min-height:0;flex:1 1 0}
+#pinhead{display:flex;align-items:center;gap:8px;padding:10px 16px 6px}
+#pinhead h2{margin:0;font-size:15px}
+#pinhead span{font-size:13px;color:var(--sub)}
+#pins{flex:1 1 0;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:0 16px 8px}
+.pin{display:flex;align-items:flex-start;gap:10px;padding:8px 2px 8px 12px;background:#fff;border:1px solid #D1D5DB;border-radius:12px}
+.pin .tx{flex:1;min-width:0}
+.pin .tx p{margin:0}
+.pin .tx .a{font-size:16px;line-height:1.45;font-weight:500}
+.pin .tx .b{font-size:12px;line-height:1.4;color:var(--sub)}
+.pin button{width:44px;height:44px;border:0;background:none;font-size:20px;color:var(--sub);flex-shrink:0}
+.tag{flex-shrink:0;margin-top:3px;padding:2px 8px;border-radius:6px;font-size:12px;font-weight:700;border:1px solid transparent}
+.tag.q{background:#111827;color:#fff}.tag.d{border-color:#111827}.tag.n{background:#E5E7EB}.tag.m{border-color:#9CA3AF;color:var(--sub)}
+.nopin{font-size:13px;color:var(--sub);padding:8px 0}
+
+footer{display:flex;align-items:center;gap:10px;padding:10px 16px calc(14px + env(safe-area-inset-bottom));border-top:1px solid var(--line);flex-shrink:0}
+.btn{height:52px;padding:0 16px;border:1px solid #9CA3AF;border-radius:12px;background:#fff;font-size:15px;font-weight:500}
+.btn.pri{flex:1;border:0;background:#111827;color:#fff;font-size:16px;font-weight:700}
+.btn.pri.stop{background:#B91C1C}
+#fold{display:none;height:6px;background:#D1D5DB;flex-shrink:0}
+
+/* 広い画面(iPhone Duo を開いてノートPC置き) */
+@media (min-width:560px) and (min-height:700px){
+  #app{display:grid;grid-template-rows:minmax(0,1fr) 6px minmax(0,1fr)}
+  #fold{display:block}
+  #bottom{background:var(--panel);min-height:0}
+  #pinbar{display:none}
+  #pinpanel{display:flex}
+  footer{border-top:0}
+  #duo{grid-template-rows:none;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .main{font-size:calc(var(--fs) + 1px)}
+}
+@media not ((min-width:560px) and (min-height:700px)){
+  body.pinsopen #pinpanel{display:flex;position:fixed;inset:0;z-index:20;background:var(--panel);padding-top:env(safe-area-inset-top)}
+  body.pinsopen #pinclose{display:block}
+}
+#pinclose{display:none;margin-left:auto;height:44px;padding:0 12px;border:0;background:none;color:#1D4ED8;font-size:15px;font-weight:700}
+
+/* シート */
+.sheet{display:none;position:fixed;inset:0;z-index:30;background:rgba(17,24,39,.45);align-items:flex-end;justify-content:center}
+.sheet.show{display:flex}
+.card{width:100%;max-width:560px;max-height:92dvh;overflow-y:auto;background:var(--panel);border-radius:16px 16px 0 0;padding:8px 16px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+.card .hd{display:flex;align-items:center;min-height:44px}
+.card .hd h2{margin:0;flex:1;font-size:17px}
+.card .hd button{height:44px;padding:0 8px;border:0;background:none;color:#1D4ED8;font-size:15px;font-weight:700}
+.grp h3{margin:0 0 6px;font-size:12px;color:var(--sub)}
+.box{background:#fff;border:1px solid #D1D5DB;border-radius:12px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;min-height:48px;padding:6px 14px;border-bottom:1px solid var(--line);font-size:15px}
+.row:last-child{border-bottom:0}
+.row>span:first-child{flex:1}
+.row small{display:block;font-size:12px;color:var(--sub)}
+.row input[type=checkbox]{width:22px;height:22px;accent-color:#111827;margin:0}
+.row input[type=text],.row input[type=password],.row textarea{flex:1;min-width:0;height:40px;border:1px solid #9CA3AF;border-radius:8px;padding:0 10px;font-size:16px;background:#fff}
+.row textarea{height:64px;padding:8px 10px;resize:none}
+.row input[type=range]{flex:1}
+.row .v{color:var(--sub);font-size:14px;font-variant-numeric:tabular-nums;text-align:right}
+.row button.lnk{border:0;background:none;color:#1D4ED8;font-size:15px;font-weight:700;min-height:44px;padding:0}
+.seg{display:flex;border:1px solid #9CA3AF;border-radius:8px;overflow:hidden;flex-shrink:0}
+.seg button{min-width:72px;height:40px;border:0;background:#fff;font-size:14px}
+.seg button[aria-pressed=true]{background:#111827;color:#fff;font-weight:700}
+#langBtn{display:none}body.free #langBtn{display:block}
+.btn{white-space:nowrap}
+.note{font-size:12px;line-height:1.6;color:var(--sub);margin:0}
+pre#dbg{margin:0;padding:10px 14px;font-size:12px;line-height:1.6;white-space:pre-wrap;font-family:ui-monospace,Menlo,monospace}
+</style>
+</head>
+<body>
+<div id="app">
+  <section id="top">
+    <header>
+      <span class="dot" id="dot"></span>
+      <span id="status">停止中</span>
+      <span id="clock">00:00</span>
+      <span id="legend">黒は話した言葉、<b>緑は訳</b></span>
+      <span id="modeLabel">会議モード</span>
+    </header>
+    <div id="notice" role="status"></div>
+    <button id="pinbar" type="button" aria-label="ピン留めの一覧を開く"><span class="tag q" id="pinbarTag">ピン</span><span class="t" id="pinbarText">ピン留めはまだありません</span><span class="n" id="pinbarN"></span></button>
+    <div id="feed"></div>
+    <div id="duo">
+      <div class="col en" lang="en" id="colEn"></div>
+      <div class="col ja" id="colJa"></div>
+    </div>
+  </section>
+  <div id="fold" aria-hidden="true"></div>
+  <section id="bottom">
+    <div id="pinpanel">
+      <div id="pinhead"><h2>ピン留め</h2><span id="pincount"></span><button id="pinclose" type="button">閉じる</button></div>
+      <div id="pins"></div>
+    </div>
+    <footer>
+      <button class="btn pri" id="startBtn" type="button">開始</button>
+      <button class="btn" id="langBtn" type="button" aria-label="聞き取る言語を切り替える">英語</button>
+      <button class="btn" id="modeBtn" type="button">一対一へ</button>
+      <button class="btn" id="setBtn" type="button">設定</button>
+    </footer>
+  </section>
+</div>
+
+<div class="sheet" id="nameSheet"><div class="card">
+  <div class="hd"><h2>話者の名前</h2><button type="button" id="nameDone">決定</button></div>
+  <div class="box">
+    <label class="row"><input type="text" id="nameInput" autocomplete="off" aria-label="話者の名前"></label>
+    <label class="row"><span>この話者は自分<small>自分の発言は1行に縮めて薄く表示します</small></span><input type="checkbox" id="nameSelf"></label>
+  </div>
+</div></div>
+
+<div class="sheet" id="setSheet"><div class="card">
+  <div class="hd"><h2>設定</h2><button type="button" id="setClose">閉じる</button></div>
+  <div class="grp"><h3>方式</h3><div class="box">
+    <div class="row"><span>音声認識と翻訳</span><div class="seg" role="group" aria-label="方式"><button type="button" id="engFree">無料</button><button type="button" id="engSoniox">Soniox</button></div></div>
+  </div><p class="note" id="engNote"></p></div>
+  <div class="grp" id="keyGrp"><h3>Soniox の接続</h3><div class="box">
+    <label class="row"><input type="password" id="keyInput" placeholder="Soniox の API キー" autocomplete="off" aria-label="Soniox の API キー"></label>
+  </div><p class="note">キーはこの端末のブラウザ内にだけ保存し、Soniox への接続にだけ使います。共用の端末では使わないでください。</p></div>
+  <div class="grp"><h3>見本</h3><div class="box">
+    <div class="row"><span>見本を再生<small>マイクを使わずに画面の動きを確かめます</small></span><button class="lnk" type="button" id="demoBtn">再生</button></div>
+  </div></div>
+  <div class="grp"><h3>表示</h3><div class="box">
+    <label class="row"><span>文字サイズ</span><input type="range" id="fsInput" min="15" max="28" step="1"><span class="v" id="fsVal"></span></label>
+    <label class="row"><span>英語の原文を表示</span><input type="checkbox" id="origInput"></label>
+  </div></div>
+  <div class="grp"><h3>自動ピン留め</h3><div class="box">
+    <label class="row"><span>1. 質問・依頼</span><input type="checkbox" id="pinQ"></label>
+    <label class="row"><span>2. 決定事項・宿題</span><input type="checkbox" id="pinD"></label>
+    <label class="row"><span>3. 数字・日付・金額</span><input type="checkbox" id="pinN"></label>
+  </div><p class="note">この試作はルールだけで判定します。AI による取捨選択はまだ入っていません。</p></div>
+  <div class="grp"><h3>用語集</h3><div class="box">
+    <label class="row"><textarea id="termsInput" placeholder="社名、製品名、人名などをカンマ区切りで" aria-label="用語集"></textarea></label>
+  </div></div>
+  <div class="grp"><h3>記録</h3><div class="box">
+    <div class="row"><span>今回の会話<small id="histInfo"></small></span><button class="lnk" type="button" id="saveBtn">書き出す</button></div>
+    <div class="row"><span>保存済みの会話<small id="histCount"></small></span><button class="lnk" type="button" id="histClear">消す</button></div>
+  </div></div>
+  <div class="grp"><h3>動作確認</h3><div class="box"><pre id="dbg"></pre></div></div>
+</div></div>
+
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)};
+var qs=new URLSearchParams(location.search);
+var WS_URL=qs.get('ws')||'wss://stt-rt.soniox.com/transcribe-websocket';
+var COLORS=['#1D4ED8','#B45309','#0F766E','#9D174D','#6D28D9','#374151'];
+var LS={get:function(k,d){try{var v=localStorage.getItem('rt.'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set:function(k,v){try{localStorage.setItem('rt.'+k,JSON.stringify(v))}catch(e){}}};
+
+var cfg={key:LS.get('key',''),fs:LS.get('fs',19),orig:LS.get('orig',true),pinQ:LS.get('pinQ',true),pinD:LS.get('pinD',true),pinN:LS.get('pinN',true),terms:LS.get('terms',''),engine:LS.get('engine','free'),flang:LS.get('flang','en')};
+var S={running:false,demo:false,mode:'meeting',utts:[],after:false,nonfinal:[],names:{},self:null,pins:[],seq:0,t0:0,ws:null,audio:null,sentMs:0,procMs:0,lastMsg:0,retries:0,rate:0,wake:null,timers:[],dirty:false,stick:true,openSelf:{},err:'',rec:null,trN:0};
+
+/* ---------- 字幕の組み立て ---------- */
+var END=/[.?!。?!]["')」』]?\s*$/;
+function newUtt(tok,now){return {id:++S.seq,sp:tok.speaker||'?',lang:tok.language||'',st:tok.translation_status||'none',o:'',t:'',at:now,chk:false}}
+function apply(st,tok,now){
+  var txt=tok.text;if(!txt||txt==='<end>'||txt==='<fin>')return;
+  var list=st.utts,cur=list[list.length-1];
+  if(tok.translation_status==='translation'){
+    for(var i=list.length-1;i>=0&&i>=list.length-3;i--){if(list[i].lang===tok.source_language||!tok.source_language){list[i].t+=txt;break}}
+    st.after=true;return;
+  }
+  var sp=tok.speaker||'?',lang=tok.language||'';
+  var split=!cur||cur.sp!==sp||(lang&&cur.lang&&cur.lang!==lang)||(END.test(cur.o)&&(st.after||cur.st==='none'||cur.o.length>240))||tok.free;
+  if(split){cur=newUtt(tok,now);list.push(cur);txt=txt.replace(/^\s+/,'')}
+  cur.o+=txt;st.after=false;
+}
+function onResponse(r){
+  var now=Date.now();S.lastMsg=now;
+  if(r.type==='pong')return;
+  if(r.error_code){fail(r.error_code,r.error_message||r.error_type||'');return}
+  var toks=r.tokens||[],nf=[],st={utts:S.utts,after:S.after};
+  for(var i=0;i<toks.length;i++){if(toks[i].is_final)apply(st,toks[i],now);else nf.push(toks[i])}
+  S.after=st.after;S.nonfinal=nf;
+  if(typeof r.total_audio_proc_ms==='number')S.procMs=r.total_audio_proc_ms;
+  scanPins();S.dirty=true;
+  if(r.finished)finished();
+}
+function view(){
+  var base=S.utts,n=base.length,keep=Math.max(0,n-80),out=base.slice(keep,Math.max(keep,n-3)),tail=base.slice(Math.max(keep,n-3)).map(function(u){var c={};for(var k in u)c[k]=u[k];c.fo=u.o.length;c.ft=u.t.length;return c});
+  var st={utts:out.concat(tail),after:S.after},now=Date.now(),seq=S.seq;
+  out.forEach(function(u){u.fo=u.o.length;u.ft=u.t.length});
+  for(var i=0;i<S.nonfinal.length;i++)apply(st,S.nonfinal[i],now);
+  st.utts.forEach(function(u){if(u.fo==null){u.fo=0;u.ft=0;u.id=0}});S.seq=seq;
+  return st.utts;
+}
+function ja(u){return u.lang==='ja'?u.o:(u.lang==='en'?u.t:'')}
+function en(u){return u.lang==='en'?u.o:(u.lang==='ja'?u.t:'')}
+function nameOf(sp){return S.names[sp]||('話者'+sp)}
+function colorOf(sp){var n=parseInt(sp,10);return COLORS[((isNaN(n)?6:n)-1+COLORS.length)%COLORS.length]}
+
+/* ---------- 自動ピン留め(ルール) ---------- */
+var RQ_EN=/\?\s*$|\b(could you|can you|would you|will you|please|let me know|send me|do you|are you|is it|what|when|where|which|how (much|many|long))\b[^.]*\?/i;
+var RQ_REQ=/\b(could you|can you|would you|please|let me know|send (me|us))\b/i;
+var RQ_JA=/[??]\s*$|(です|ます|でしょう|ません)か[。]?\s*$|ください|お願い/;
+var RD_EN=/\b(we will|we'll|i will|i'll|let's|agreed|decided|deadline|action item|follow up|by (next|this|the end|tomorrow|monday|tuesday|wednesday|thursday|friday|eod)|due (on|by))\b/i;
+var RD_JA=/までに|決定|決まり|ことにし|宿題|担当/;
+var RN=/\d|\b(percent|dollars?|euros?|yen|thousand|million|billion|hundred)\b|[0-9][万億千百円個件%]/i;
+function classify(u){
+  var e=en(u),j=ja(u),src=u.o;
+  if(src.replace(/\s+/g,' ').trim().length<8)return null;
+  if(cfg.pinQ&&(RQ_EN.test(e)||RQ_REQ.test(e)||RQ_JA.test(j)))return 'q';
+  if(cfg.pinD&&(RD_EN.test(e)||RD_JA.test(j)))return 'd';
+  if(cfg.pinN&&(RN.test(e)||RN.test(j)))return 'n';
+  return null;
+}
+function scanPins(){
+  var n=S.utts.length;
+  for(var i=Math.max(0,n-8);i<n-1;i++){var u=S.utts[i];
+    if(u.chk)continue;
+    if(!u.t&&u.st!=='none'&&i>=n-2)continue;
+    u.chk=true;if(u.sp===S.self)continue;
+    var k=classify(u);if(k&&!pinOf(u.id))S.pins.push({id:u.id,kind:k,auto:true});
+  }
+}
+function pinOf(id){for(var i=0;i<S.pins.length;i++)if(S.pins[i].id===id)return S.pins[i];return null}
+function uttOf(id){for(var i=S.utts.length-1;i>=0;i--)if(S.utts[i].id===id)return S.utts[i];return null}
+function togglePin(id){var p=pinOf(id);if(p)S.pins.splice(S.pins.indexOf(p),1);else if(uttOf(id))S.pins.push({id:id,kind:'m',auto:false});S.dirty=true}
+var ORDER={q:0,d:1,m:2,n:3},LABEL={q:'質問',d:'決定',n:'数字',m:'手動'};
+
+/* ---------- 描画 ---------- */
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function two(fin,all,cls){var a=all.slice(0,fin),b=all.slice(fin);return esc(a)+(b?'<span class="tent">'+esc(b)+'</span>':'')}
+function hhmm(t){var s=Math.max(0,Math.floor((t-S.t0)/1000));return ('0'+Math.floor(s/60)).slice(-2)+':'+('0'+s%60).slice(-2)}
+function render(){
+  S.dirty=false;
+  var list=view();
+  if(S.mode==='meeting'){
+    var h='';
+    if(!list.length)h='<p class="empty">「開始」を押すと、聞こえた英語を日本語の字幕にします。<br>いまは'+(cfg.engine==='free'?'無料の方式':'Soniox')+'で動きます。方式は「設定」で切り替えられます。<br>「設定」の「見本を再生」で、マイクなしでも動きを確かめられます。</p>';
+    list.forEach(function(u){
+      var isJa=u.lang==='ja',mainT=isJa?u.o:(u.lang==='en'?u.t:u.o),mainF=isJa?u.fo:(u.lang==='en'?u.ft:u.fo),subT=isJa?u.t:(u.lang==='en'?u.o:''),subF=isJa?u.ft:u.fo;
+      if(u.sp===S.self){var op=S.openSelf[u.id];h+='<button type="button" class="self'+(op?' open':'')+'" data-self="'+u.id+'"><span style="font-weight:700">'+esc(nameOf(u.sp))+'</span><span>'+esc(u.o)+(op&&u.t?'<br><span lang="en">'+esc(u.t)+'</span>':'')+'</span></button>';return}
+      var p=pinOf(u.id);
+      h+='<div class="utt"><button type="button" class="who" data-sp="'+esc(u.sp)+'" style="color:'+colorOf(u.sp)+'"><span class="sw" style="background:'+colorOf(u.sp)+'"></span><span>'+esc(nameOf(u.sp))+'</span>'+(p?'<span class="pinmark">ピン留め中</span>':'')+'</button>'+
+        '<button type="button" class="body" data-utt="'+u.id+'"><p class="main">'+(mainT?two(mainF,mainT):'<span class="tent">…</span>')+'</p>'+(subT?'<p class="orig"'+(isJa?' lang="en"':' lang="en"')+'>'+two(subF,subT)+'</p>':'')+'</button></div>';
+    });
+    var f=$('feed');f.innerHTML=h;if(S.stick)f.scrollTop=f.scrollHeight;
+  }else{
+    var he='<h3>ENGLISH</h3>',hj='<h3>日本語</h3>';
+    list.forEach(function(u,i){var last=i===list.length-1?' last':'',e=en(u),j=ja(u),eo=u.lang==='en',tent=(u.fo<u.o.length)?' tent':'';
+      if(e)he+='<p class="'+(eo?'':'tr')+last+tent+'">'+esc(e)+'</p>';
+      if(j)hj+='<p class="'+(eo?'tr':'')+last+tent+'">'+esc(j)+'</p>';});
+    var ce=$('colEn'),cj=$('colJa');ce.innerHTML=he;cj.innerHTML=hj;ce.scrollTop=ce.scrollHeight;cj.scrollTop=cj.scrollHeight;
+  }
+  var ps=S.pins.slice().sort(function(a,b){return (ORDER[a.kind]-ORDER[b.kind])||(b.id-a.id)}),hp='';
+  ps.forEach(function(p){var u=uttOf(p.id);if(!u)return;var a=ja(u)||u.o,b=en(u);
+    hp+='<div class="pin"><span class="tag '+p.kind+'">'+LABEL[p.kind]+'</span><div class="tx"><p class="a">'+esc(a)+'</p><p class="b"><b style="color:'+colorOf(u.sp)+'">'+esc(nameOf(u.sp))+'</b> '+hhmm(u.at)+(b&&b!==a?' ・ <span lang="en">'+esc(b)+'</span>':'')+'</p></div><button type="button" data-unpin="'+p.id+'" aria-label="ピン留めを外す">×</button></div>';});
+  $('pins').innerHTML=hp||'<p class="nopin">質問、決定事項、数字を含む発言がここに残ります。字幕の発言をタップすると手動でピン留めできます。</p>';
+  $('pincount').textContent=ps.length?ps.length+'件':'';
+  if(ps.length){var u0=uttOf(ps[0].id);$('pinbarTag').className='tag '+ps[0].kind;$('pinbarTag').textContent=LABEL[ps[0].kind];$('pinbarText').textContent=u0?(ja(u0)||u0.o):'';$('pinbarN').textContent=ps.length>1?'ほか'+(ps.length-1)+'件':''}
+  else{$('pinbarTag').className='tag m';$('pinbarTag').textContent='ピン';$('pinbarText').textContent='ピン留めはまだありません';$('pinbarN').textContent=''}
+}
+function chrome(){
+  var d=$('dot'),st=$('status');
+  d.className='dot'+(S.err?' err':S.running?(S.conn?' on':' warn'):'');
+  st.textContent=S.err?'エラー':S.running?(S.demo?'見本を再生中':S.conn?'認識中':'接続中'):'停止中';
+  document.body.classList.toggle('free',cfg.engine==='free');$('langBtn').textContent=cfg.flang==='en'?'聞く:英語':'聞く:日本語';
+  $('startBtn').textContent=S.running?'停止':'開始';$('startBtn').className='btn pri'+(S.running?' stop':'');
+  $('modeBtn').textContent=S.mode==='meeting'?'一対一へ':'会議へ';$('modeLabel').textContent=S.mode==='meeting'?'会議モード':'一対一モード';
+  document.body.classList.toggle('one',S.mode==='one');document.body.classList.toggle('noorig',!cfg.orig);
+  document.documentElement.style.setProperty('--fs',cfg.fs+'px');
+}
+function notice(msg,err){var n=$('notice');n.textContent=msg||'';n.className=err?'err':'';n.style.display=msg?'block':'none'}
+function tick(){
+  if(S.running)$('clock').textContent=hhmm(Date.now());
+  if(S.dirty)render();
+  if($('setSheet').classList.contains('show'))debug();
+  requestAnimationFrame(tick);
+}
+function debug(){
+  var wide=matchMedia('(min-width:560px) and (min-height:700px)').matches;
+  $('dbg').textContent='画面サイズ: '+innerWidth+' × '+innerHeight+'(倍率 '+devicePixelRatio+')\n配置: '+(wide?'広い(上が字幕、下がピン留め)':'狭い(1列)')+'\nマイクの周波数: '+(S.rate?S.rate+' Hz → 16000 Hz':'未取得')+'\n送った音声: '+(S.sentMs/1000).toFixed(1)+' 秒\n処理済みの音声: '+(S.procMs/1000).toFixed(1)+' 秒(遅れ '+Math.max(0,(S.sentMs-S.procMs)/1000).toFixed(1)+' 秒)\n方式: '+(cfg.engine==='free'?'無料(ブラウザの音声認識、翻訳は'+(hasBuiltin()?'ブラウザ内蔵':'MyMemory')+')':'Soniox')+'\n無料翻訳に送った文字数(今回): '+S.trN+'\n接続: '+(S.ws?['接続中','接続済み','切断中','切断'][S.ws.readyState]:'なし')+'\n発言数: '+S.utts.length+' / ピン留め: '+S.pins.length+'\n画面の消灯防止: '+(S.wake?'有効':'無効');
+  $('histInfo').textContent=S.utts.length+'件の発言';$('histCount').textContent=LS.get('hist',[]).length+'件';
+}
+
+/* ---------- マイク ---------- */
+var WORKLET='class P extends AudioWorkletProcessor{constructor(){super();this.r=sampleRate/16000;this.acc=0;this.sum=0;this.n=0;this.buf=new Int16Array(1600);this.i=0}process(inp){var ch=inp[0]&&inp[0][0];if(!ch)return true;for(var k=0;k<ch.length;k++){this.sum+=ch[k];this.n++;this.acc+=1;if(this.acc>=this.r){this.acc-=this.r;var v=this.sum/this.n;this.sum=0;this.n=0;v=v<-1?-1:v>1?1:v;this.buf[this.i++]=v<0?v*32768:v*32767;if(this.i===1600){this.port.postMessage(this.buf.buffer.slice(0));this.i=0}}}return true}}registerProcessor("pcm16k",P);';
+function startMic(onChunk){
+  return navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:true,autoGainControl:true}}).then(function(stream){
+    var AC=window.AudioContext||window.webkitAudioContext,ctx=new AC(),src=ctx.createMediaStreamSource(stream);S.rate=ctx.sampleRate;
+    var a={stream:stream,ctx:ctx,stop:function(){try{stream.getTracks().forEach(function(t){t.stop()})}catch(e){}try{ctx.close()}catch(e){}}};
+    var url=URL.createObjectURL(new Blob([WORKLET],{type:'application/javascript'}));
+    return ctx.audioWorklet.addModule(url).then(function(){
+      var node=new AudioWorkletNode(ctx,'pcm16k',{numberOfInputs:1,numberOfOutputs:0,channelCount:1});
+      node.port.onmessage=function(e){onChunk(e.data)};src.connect(node);
+      return ctx.state==='suspended'?ctx.resume().then(function(){return a}):a;
+    });
+  });
+}
+
+/* ---------- Soniox ---------- */
+function connect(){
+  var ws;S.conn=false;
+  try{ws=new WebSocket(WS_URL,['soniox-api-key',cfg.key])}catch(e){fail(0,'接続を開始できませんでした。キーに使えない文字が含まれていないか確認してください。');return}
+  ws.binaryType='arraybuffer';S.ws=ws;var pid=0;
+  ws.onopen=function(){
+    var terms=cfg.terms.split(/[,、\n]/).map(function(s){return s.trim()}).filter(Boolean),c={model:'stt-rt-v6',audio_format:'pcm_s16le',sample_rate:16000,num_channels:1,language_hints:['en','ja'],enable_speaker_diarization:true,enable_language_identification:true,translation:{type:'two_way',language_a:'en',language_b:'ja'}};
+    if(terms.length)c.context={terms:terms};
+    ws.send(JSON.stringify(c));S.conn=true;S.lastMsg=Date.now();chrome();
+  };
+  ws.onmessage=function(e){var r;try{r=JSON.parse(e.data)}catch(x){return}if(S.ws===ws)onResponse(r)};
+  ws.onclose=function(){if(S.ws!==ws)return;S.conn=false;if(S.running&&!S.demo&&!S.err)retry()};
+  ws.onerror=function(){};
+  ws._ping=setInterval(function(){if(ws.readyState===1){ws.send(JSON.stringify({type:'ping',id:++pid}));if(S.conn&&Date.now()-S.lastMsg>15000){try{ws.close()}catch(e){}}}},5000);
+}
+function closeWs(graceful){var ws=S.ws;if(!ws)return;clearInterval(ws._ping);S.ws=null;try{if(graceful&&ws.readyState===1){ws.send('');setTimeout(function(){try{ws.close()}catch(e){}},1500)}else ws.close()}catch(e){}}
+function retry(){
+  if(S.retries>=5){fail(0,'接続が切れました。電波の状態を確かめて、もう一度「開始」を押してください。');return}
+  S.retries++;notice('接続が切れたので、つなぎ直しています。話者の番号が変わることがあります。');chrome();
+  if(S.ws)clearInterval(S.ws._ping);S.nonfinal=[];
+  setTimeout(function(){if(S.running&&!S.demo)connect()},800*S.retries);
+}
+function fail(code,msg){
+  var m=code===402?'Soniox の残高がありません。Soniox の管理画面で残高を追加してください。':code===401?'キーが正しくありません。「設定」でキーを確かめてください。':code===429?'利用の上限に達しました。少し待ってからやり直してください。':(msg||'エラーが起きました。')+(code?'(コード '+code+')':'');
+  S.err=m;stop(true);notice(m,true);
+}
+function finished(){}
+/* ---------- 無料の方式(ブラウザの音声認識+無料翻訳) ---------- */
+function hasBuiltin(){return typeof self.Translator==='function'&&typeof self.Translator.create==='function'}
+var trCache={};
+function builtin(from,to){var k=from+to;if(!trCache[k])trCache[k]=self.Translator.create({sourceLanguage:from,targetLanguage:to});return trCache[k]}
+function pieces(t){var out=[],cur='',enc=new TextEncoder();t.split(/(?<=[.?!。?!、,])/).forEach(function(x){while(enc.encode(x).length>420){out.push(x.slice(0,120));x=x.slice(120)}if(enc.encode(cur+x).length>420){out.push(cur);cur=''}cur+=x});if(cur.trim())out.push(cur);return out}
+function translate(text,from,to){
+  if(hasBuiltin())return builtin(from,to).then(function(t){return t.translate(text)}).catch(function(){trCache={};return myMemory(text,from,to)});
+  return myMemory(text,from,to);
+}
+function myMemory(text,from,to){
+  S.trN+=text.length;
+  return pieces(text).reduce(function(pr,part){return pr.then(function(acc){
+    return fetch('https://api.mymemory.translated.net/get?q='+encodeURIComponent(part.trim())+'&langpair='+from+'|'+to).then(function(r){return r.json()}).then(function(j){
+      var t=j&&j.responseData&&j.responseData.translatedText||'';
+      if((j&&+j.responseStatus===429)||/MYMEMORY WARNING|QUOTA/i.test(t))throw new Error('quota');
+      if(j&&+j.responseStatus!==200)throw new Error('tr');
+      return acc+(acc&&to==='en'?' ':'')+t;});
+  })},Promise.resolve(''));
+}
+function freeFinal(text){
+  text=text.trim();if(!text)return;
+  var lang=cfg.flang,sp=lang==='en'?'1':'2',u=newUtt({speaker:sp,language:lang,translation_status:'original'},Date.now());
+  u.o=text;S.utts.push(u);S.nonfinal=[];S.dirty=true;
+  translate(text,lang,lang==='en'?'ja':'en').then(function(t){u.t=t||''}).catch(function(e){
+    notice(e&&e.message==='quota'?'無料翻訳の1日の上限に達しました。原文だけを表示します。明日また使えます。':'翻訳できませんでした。通信の状態を確かめてください。原文だけを表示します。',true)
+  }).then(function(){if(!u.chk){u.chk=true;if(u.sp!==S.self){var k=classify(u);if(k&&!pinOf(u.id))S.pins.push({id:u.id,kind:k,auto:true})}}S.dirty=true});
+}
+function startFree(){
+  var SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!SR){S.err='このブラウザには無料の音声認識がありません。iPhone では Safari、パソコンでは Chrome か Edge で開いてください。';chrome();notice(S.err,true);return}
+  S.err='';notice('');S.running=true;S.demo=false;if(!S.t0||!S.utts.length)S.t0=Date.now();
+  if(!S.names['1'])S.names['1']='相手';if(!S.names['2'])S.names['2']='自分';if(S.self==null)S.self='2';
+  chrome();wake();runRec(SR);
+}
+function runRec(SR){
+  var rec=new SR(),done=0;S.rec=rec;rec.lang=cfg.flang==='en'?'en-US':'ja-JP';rec.continuous=true;rec.interimResults=true;
+  rec.onstart=function(){S.conn=true;chrome()};
+  rec.onresult=function(e){
+    if(S.rec!==rec)return;var interim='';
+    for(var i=Math.max(done,e.resultIndex);i<e.results.length;i++){var r=e.results[i],t=r[0]?r[0].transcript:'';
+      if(r.isFinal){if(i>=done){done=i+1;freeFinal(t)}}else interim+=t}
+    S.nonfinal=interim.trim()?[{text:interim.trim(),is_final:false,free:true,speaker:cfg.flang==='en'?'1':'2',language:cfg.flang,translation_status:'original'}]:[];S.dirty=true;
+  };
+  rec.onerror=function(e){
+    if(S.rec!==rec)return;
+    if(e.error==='not-allowed'||e.error==='service-not-allowed'){S.rec=null;S.err='マイクか音声認識を使えませんでした。ブラウザの設定で許可してください。';stop(true);notice(S.err,true)}
+    else if(e.error==='network'){notice('音声認識につながりません。通信の状態を確かめてください。',true)}
+  };
+  rec.onend=function(){
+    if(S.rec!==rec)return;
+    if(S.nonfinal.length&&S.nonfinal[0].free){var t=S.nonfinal[0].text;S.nonfinal=[];freeFinal(t)}
+    S.conn=false;if(S.running&&!S.demo&&cfg.engine==='free')setTimeout(function(){if(S.running&&S.rec===rec)runRec(SR)},250);else chrome();
+  };
+  try{rec.start()}catch(x){setTimeout(function(){if(S.running&&S.rec===rec){try{rec.start()}catch(y){}}},500)}
+}
+function stopRec(){var r=S.rec;if(!r)return;S.rec=null;if(S.nonfinal.length&&S.nonfinal[0].free){var t=S.nonfinal[0].text;S.nonfinal=[];freeFinal(t)}try{r.stop()}catch(e){}}
+
+function start(){
+  if(S.running)return;
+  if(cfg.engine==='free'){startFree();return}
+  if(!cfg.key){openSet();notice('Soniox のキーが入っていません。キーを入れるか、方式を「無料」に切り替えてください。',true);return}
+  S.err='';notice('');S.running=true;S.demo=false;S.retries=0;S.sentMs=0;S.procMs=0;if(!S.t0||!S.utts.length)S.t0=Date.now();chrome();
+  startMic(function(buf){if(S.ws&&S.ws.readyState===1&&S.conn&&S.ws.bufferedAmount<512000){S.ws.send(buf);S.sentMs+=100}}).then(function(a){
+    if(!S.running){a.stop();return}S.audio=a;connect();wake();
+  }).catch(function(e){S.running=false;S.err='マイクを使えませんでした。ブラウザの設定でマイクを許可してください。';chrome();notice(S.err,true)});
+}
+function stop(keepErr){
+  if(!S.running&&!S.audio&&!S.rec)return;
+  stopRec();
+  S.running=false;S.conn=false;S.timers.forEach(clearTimeout);S.timers=[];
+  if(S.audio){S.audio.stop();S.audio=null}
+  closeWs(true);S.nonfinal=[];if(S.wake){try{S.wake.release()}catch(e){}S.wake=null}
+  if(!keepErr)S.err='';saveHist();chrome();S.dirty=true;
+}
+function wake(){if(navigator.wakeLock&&S.running)navigator.wakeLock.request('screen').then(function(w){S.wake=w;w.addEventListener('release',function(){S.wake=null})}).catch(function(){})}
+document.addEventListener('visibilitychange',function(){if(document.visibilityState==='visible'&&S.running)wake()});
+
+/* ---------- 記録 ---------- */
+function asText(){return S.utts.map(function(u){return '['+hhmm(u.at)+'] '+nameOf(u.sp)+'\n'+u.o+(u.t?'\n'+u.t:'')}).join('\n\n')+(S.pins.length?'\n\n--- ピン留め ---\n'+S.pins.map(function(p){var u=uttOf(p.id);return u?'['+LABEL[p.kind]+'] '+(ja(u)||u.o):''}).join('\n'):'')}
+function saveHist(){if(S.demo||!S.utts.length)return;var h=LS.get('hist',[]),id=S.t0;h=h.filter(function(x){return x.id!==id});h.push({id:id,text:asText()});while(h.length>20)h.shift();LS.set('hist',h)}
+function download(){var b=new Blob([asText()],{type:'text/plain'}),a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='会話記録_'+new Date(S.t0||Date.now()).toISOString().slice(0,16).replace(/[:T]/g,'-')+'.txt';document.body.appendChild(a);a.click();a.remove()}
+
+/* ---------- 見本 ---------- */
+var DEMO=[['1','en','We can have the prototype ready by next week.','来週までに試作品を用意できます。'],['2','en','How much will the tooling cost?','金型の費用はどのくらいかかりますか?'],['3','ja','金型の件、これですね。確認します。','About the tooling, this one. I will check.'],['1','en','It should be around 12,000 dollars.','およそ12,000ドルになる見込みです。'],['2','en','That sounds reasonable to me.','それなら妥当だと思います。'],['1','en','Could you send me the drawing by Friday?','金曜日までに図面を送っていただけますか?'],['3','ja','わかりました。金曜日までに送ります。','Understood. I will send it by Friday.'],['2','en','Great, thank you.','ありがとうございます。']];
+function demo(){
+  stop();S.utts=[];S.pins=[];S.after=false;S.nonfinal=[];S.names={};S.self='3';S.names['3']='自分';S.err='';notice('');S.running=true;S.demo=true;S.conn=true;S.t0=Date.now();chrome();
+  var t=300;function at(ms,fn){S.timers.push(setTimeout(fn,ms))}
+  DEMO.forEach(function(d){
+    var words=d[1]==='en'?d[2].split(/(?= )/):d[2].match(/.{1,3}/g),tl=d[1]==='en'?'ja':'en';
+    words.forEach(function(w,i){at(t+=170,function(){onResponse({tokens:words.slice(0,i+1).map(function(x){return {text:x,is_final:false,speaker:d[0],language:d[1],translation_status:'original'}})})})});
+    at(t+=450,function(){onResponse({tokens:words.map(function(x){return {text:x,is_final:true,speaker:d[0],language:d[1],translation_status:'original'}}).concat([{text:d[3].slice(0,Math.ceil(d[3].length/2)),is_final:false,speaker:d[0],language:tl,source_language:d[1],translation_status:'translation'}])})});
+    at(t+=450,function(){onResponse({tokens:[{text:d[3],is_final:true,speaker:d[0],language:tl,source_language:d[1],translation_status:'translation'}]})});
+    t+=500;
+  });
+  at(t+600,function(){S.running=false;S.demo=false;S.conn=false;chrome()});
+}
+
+/* ---------- 操作 ---------- */
+var editing=null;
+function openName(sp){editing=sp;$('nameInput').value=S.names[sp]||'';$('nameInput').placeholder='話者'+sp;$('nameSelf').checked=S.self===sp;$('nameSheet').classList.add('show')}
+function closeName(){if(editing!=null){var v=$('nameInput').value.trim();if(v)S.names[editing]=v;else delete S.names[editing];if($('nameSelf').checked){S.self=editing;if(!v)S.names[editing]='自分';S.pins=S.pins.filter(function(p){var u=uttOf(p.id);return !u||u.sp!==editing||!p.auto})}else if(S.self===editing)S.self=null}editing=null;$('nameSheet').classList.remove('show');S.dirty=true}
+function openSet(){$('keyInput').value=cfg.key;$('fsInput').value=cfg.fs;$('fsVal').textContent=cfg.fs;$('origInput').checked=cfg.orig;$('pinQ').checked=cfg.pinQ;$('pinD').checked=cfg.pinD;$('pinN').checked=cfg.pinN;$('termsInput').value=cfg.terms;engUI();$('setSheet').classList.add('show');debug()}
+function closeSet(){cfg.key=$('keyInput').value.trim();cfg.terms=$('termsInput').value;['key','fs','orig','pinQ','pinD','pinN','terms','engine','flang'].forEach(function(k){LS.set(k,cfg[k])});$('setSheet').classList.remove('show');chrome()}
+function engUI(){var f=cfg.engine==='free';$('engFree').setAttribute('aria-pressed',f);$('engSoniox').setAttribute('aria-pressed',!f);$('keyGrp').style.display=f?'none':'';
+  $('engNote').textContent=f?'無料: ブラウザに内蔵の音声認識を使います。話者の区別はできず、聞き取る言語(英語か日本語)を下のボタンで切り替えます。翻訳は'+(hasBuiltin()?'ブラウザ内蔵の機能を使います。':'無料の翻訳サービス MyMemory に文章を送ります。1日に訳せる量に上限があります。'):'Soniox: 話者を区別し、英語と日本語を自動で聞き分けます。キーと前払いの残高が必要です。'}
+function setEngine(e){if(cfg.engine===e)return;if(S.running)stop();cfg.engine=e;LS.set('engine',e);engUI();chrome();S.dirty=true}
+$('engFree').onclick=function(){setEngine('free')};$('engSoniox').onclick=function(){setEngine('soniox')};
+$('langBtn').onclick=function(){cfg.flang=cfg.flang==='en'?'ja':'en';LS.set('flang',cfg.flang);chrome();if(S.running&&S.rec){var SR=window.SpeechRecognition||window.webkitSpeechRecognition;stopRec();S.conn=false;setTimeout(function(){if(S.running)runRec(SR)},300)}};
+$('startBtn').onclick=function(){S.running?stop():start()};
+$('modeBtn').onclick=function(){S.mode=S.mode==='meeting'?'one':'meeting';chrome();S.dirty=true};
+$('setBtn').onclick=openSet;$('setClose').onclick=closeSet;$('nameDone').onclick=closeName;
+$('demoBtn').onclick=function(){closeSet();demo()};
+$('saveBtn').onclick=download;
+$('histClear').onclick=function(){LS.set('hist',[]);debug()};
+$('fsInput').oninput=function(){cfg.fs=+this.value;$('fsVal').textContent=cfg.fs;chrome()};
+$('origInput').onchange=function(){cfg.orig=this.checked;chrome()};
+['pinQ','pinD','pinN'].forEach(function(k){$(k).onchange=function(){cfg[k]=this.checked}});
+$('pinbar').onclick=function(){document.body.classList.add('pinsopen')};
+$('pinclose').onclick=function(){document.body.classList.remove('pinsopen')};
+$('feed').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;
+  if(b.dataset.sp!=null)openName(b.dataset.sp);
+  else if(b.dataset.utt!=null){var id=+b.dataset.utt;if(id)togglePin(id)}
+  else if(b.dataset.self!=null){var k=b.dataset.self;S.openSelf[k]=!S.openSelf[k];S.dirty=true}});
+$('feed').addEventListener('scroll',function(){var f=this;S.stick=f.scrollHeight-f.scrollTop-f.clientHeight<60});
+$('pins').addEventListener('click',function(e){var b=e.target.closest('button[data-unpin]');if(b)togglePin(+b.dataset.unpin)});
+[$('nameSheet'),$('setSheet')].forEach(function(s){s.addEventListener('click',function(e){if(e.target===s){s.id==='nameSheet'?closeName():closeSet()}})});
+window.addEventListener('pagehide',function(){saveHist()});
+window.__rt={S:S,onResponse:onResponse,demo:demo};
+chrome();render();requestAnimationFrame(tick);
+if(qs.get('demo'))demo();
+})();
+</script>
+</body>
+</html>
